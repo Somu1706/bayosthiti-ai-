@@ -17,7 +17,7 @@ export async function GET(req: NextRequest) {
     since && !Number.isNaN(since.getTime()) ? countNewSince(since) : Promise.resolve(0),
   ]);
   const [run] = await sql<
-    { id: number; trigger: string; status: string; started_at: Date; duration_ms: number | null; items_fetched: number; items_new: number; stories_created: number; summaries_written: number; per_source: Record<string, { error?: string; fetched?: number }> & { _phases?: Record<string, number> }; errors: string[] }[]
+    { id: number; trigger: string; status: string; started_at: Date; duration_ms: number | null; items_fetched: number; items_new: number; stories_created: number; summaries_written: number; per_source: Record<string, { error?: string; fetched?: number; new?: number; note?: string }> & { _phases?: Record<string, number> }; errors: string[] }[]
   >`select id, trigger, status, started_at, duration_ms, items_fetched, items_new, stories_created, summaries_written, per_source, errors
     from ingestion_runs order by started_at desc limit 1`;
   const lastRun = run && {
@@ -31,6 +31,11 @@ export async function GET(req: NextRequest) {
     storiesCreated: run.stories_created,
     summariesWritten: run.summaries_written,
     phases: run.per_source?._phases ?? null,
+    sources: Object.fromEntries(
+      Object.entries(run.per_source ?? {})
+        .filter(([k]) => k !== "_phases")
+        .map(([k, v]) => [k, { fetched: (v as { fetched?: number }).fetched ?? 0, new: (v as { new?: number }).new ?? 0, note: (v as { note?: string }).note }]),
+    ),
     failingSources: Object.entries(run.per_source ?? {})
       .filter(([k, v]) => k !== "_phases" && (v as { error?: string }).error)
       .map(([k, v]) => `${k}: ${String((v as { error?: string }).error).slice(0, 120)}`),
