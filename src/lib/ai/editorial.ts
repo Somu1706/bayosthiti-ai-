@@ -93,6 +93,24 @@ export async function adjudicate(items: AdjudicationInput[], usage: Usage): Prom
   return out;
 }
 
+/** Merge pass: for each pair of existing stories, are they the same specific event? */
+export async function samePairs(
+  pairs: { k: number; a: string; b: string }[],
+  usage: Usage,
+): Promise<Set<number>> {
+  const same = new Set<number>();
+  if (!pairs.length) return same;
+  const prompt = pairs.map((p) => `PAIR ${p.k}\n  A: ${truncate(p.a, 220)}\n  B: ${truncate(p.b, 220)}`).join("\n\n");
+  const res = await chatJSON<{ same: number[] }>(
+    `You deduplicate a news feed. For each PAIR, decide whether story A and story B report the SAME specific real-world event (the same release, paper, deal, announcement or incident). Same company or same topic is NOT enough. Coverage, reactions or analysis of one specific release count as the same event. Return JSON {"same": [pair numbers that are the same event]}.`,
+    prompt,
+    usage,
+    300,
+  );
+  for (const k of res.same ?? []) same.add(Number(k));
+  return same;
+}
+
 // ---------------------------------------------------------------- summaries
 
 export interface SummaryInput {

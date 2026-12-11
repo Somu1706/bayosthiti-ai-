@@ -143,6 +143,15 @@ create table if not exists ingestion_runs (
 );
 create index if not exists sig_runs_started_idx on ingestion_runs (started_at desc);
 
+-- Story pairs already checked by the LLM in the merge pass (so they aren't re-asked).
+create table if not exists story_pair_checks (
+  a bigint not null,
+  b bigint not null,
+  same boolean not null,
+  checked_at timestamptz not null default now(),
+  primary key (a, b)
+);
+
 create table if not exists analytics_events (
   id bigserial primary key,
   ts timestamptz not null default now(),
@@ -168,7 +177,7 @@ create index if not exists sig_events_story_idx on analytics_events (story_id) w
 do $$
 declare t text;
 begin
-  foreach t in array array['sources', 'stories', 'articles', 'ingestion_runs', 'analytics_events'] loop
+  foreach t in array array['sources', 'stories', 'articles', 'ingestion_runs', 'analytics_events', 'story_pair_checks'] loop
     if not (select relrowsecurity from pg_class where oid = ('public.' || t)::regclass) then
       execute format('alter table public.%I enable row level security', t);
     end if;
@@ -182,7 +191,7 @@ async function runMigration() {
     select exists (
       select 1 from information_schema.columns
       where table_schema = 'public' and table_name = 'analytics_events' and column_name = 'session_id'
-    ) as ready`;
+    ) and to_regclass('public.story_pair_checks') is not null as ready`;
   if (row?.ready) return;
   // First run only. lock_timeout makes DDL fail fast instead of queueing behind a stuck session.
   await sql.begin(async (tx) => {

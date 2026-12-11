@@ -6,6 +6,7 @@ import { Usage, embedBatch, lastModelUsed } from "../ai/llm";
 import {
   adjudicate,
   fallbackSummary,
+  samePairs,
   filterNewsworthy,
   guessCategory,
   summarizeStory,
@@ -377,8 +378,10 @@ export async function runIngestion(trigger: string): Promise<RunResult> {
       await refreshStories([...touched]);
     }
 
-    // 6. Merge pass.
-    if (timeLeft() > 10_000) result.storiesMerged = await mergePass();
+    // 6. Repair + merge pass: embed articles that missed embeddings (e.g. during an API
+    //    outage), then merge duplicate stories (auto above 0.93, Gemini-checked above 0.80).
+    if (hasLLM() && timeLeft() > 25_000) await backfillEmbeddings(usage, errors);
+    if (timeLeft() > 10_000) result.storiesMerged = await mergePass(usage, timeLeft, errors);
     // 7. Summaries.
     mark("merged");
     if (timeLeft() > 15_000) result.summariesWritten = await summarizePending(usage, timeLeft, errors);
@@ -439,32 +442,83 @@ export async function refreshStories(ids: number[]) {
     from agg where st.id = agg.story_id`;
 }
 
-/** Duplicates that slipped through (e.g. two outlets, same event, same run). */
-async function mergePass(): Promise<number> {
-  const threshold = Math.max(0.93, env.simAutoMerge + 0.03);
-  const pairs = await sql<{ a: number; b: number; a_n: number; b_n: number }[]>`
-    select s1.id as a, s2.id as b, s1.source_count as a_n, s2.source_count as b_n
+/** Embed clustered articles that have no embedding yet, and refresh their stories' centroids. */
+async function backfillEmbeddings(usage: Usage, errors: string[]) {
+  const rows = await sql<{ id: number; title: string; content: string | null; story_id: number }[]>`
+    select a.id, a.title, a.content, a.story_id from articles a join stories s on s.id = a.story_id
+    where a.embedding is null and a.status = 'clustered' and s.merged_into is null
+      and s.last_updated_at > now() - interval '48 hours'
+    order by a.published_at desc limit 60`;
+  if (!rows.length) return;
+  try {
+    const vecs = await within(embedBatch(rows.map(itemText), usage), 15_000, "embedding backfill");
+    const vals = rows.flatMap((a, k) => (vecs[k] ? [[String(a.id), vec(vecs[k])]] : []));
+    if (!vals.length) return;
+    await sql`update articles a set embedding = v.e::vector from (values ${sql(vals)}) as v(id, e) where a.id = v.id::bigint`;
+    const storyIds = [...new Set(rows.map((r) => Number(r.story_id)))];
+    await sql`update stories s set centroid = (select avg(embedding) from articles a where a.story_id = s.id and a.embedding is not null)
+              where s.id in ${sql(storyIds)}`;
+  } catch (e) {
+    errors.push(`embedding backfill: ${(e as Error).message.slice(0, 160)}`);
+  }
+}
+
+async function mergeStories(keep: number, drop: number) {
+  await sql.begin(async (tx) => {
+    await tx`set local lock_timeout = '5s'`;
+    await tx`update articles set story_id = ${keep} where story_id = ${drop}`;
+    await tx`update stories set merged_into = ${keep} where id = ${drop}`;
+    await tx`update stories set needs_summary = true,
+               centroid = (select avg(embedding) from articles where story_id = ${keep} and embedding is not null)
+             where id = ${keep}`;
+  });
+  await refreshStories([keep]);
+}
+
+/** Duplicates that slipped through: near-identical pairs merge directly; likely pairs are checked by Gemini. */
+async function mergePass(usage: Usage, timeLeft: () => number, errors: string[]): Promise<number> {
+  const autoThreshold = Math.max(0.93, env.simAutoMerge + 0.03);
+  const checkThreshold = Math.min(env.simMergeCheck, autoThreshold);
+  const pairs = await sql<{ a: number; b: number; a_n: number; b_n: number; sim: number; a_h: string; b_h: string; a_s: string | null; b_s: string | null }[]>`
+    select s1.id as a, s2.id as b, s1.source_count as a_n, s2.source_count as b_n,
+           (1 - (s1.centroid <=> s2.centroid))::float8 as sim,
+           s1.headline as a_h, s2.headline as b_h, s1.summary as a_s, s2.summary as b_s
     from stories s1 join stories s2 on s1.id < s2.id
     where s1.merged_into is null and s2.merged_into is null
       and s1.centroid is not null and s2.centroid is not null
-      and s1.last_updated_at > now() - interval '36 hours' and s2.last_updated_at > now() - interval '36 hours'
-      and 1 - (s1.centroid <=> s2.centroid) >= ${threshold}
+      and s1.last_updated_at > now() - interval '48 hours' and s2.last_updated_at > now() - interval '48 hours'
+      and 1 - (s1.centroid <=> s2.centroid) >= ${checkThreshold}
+      and not exists (select 1 from story_pair_checks c where c.a = s1.id and c.b = s2.id)
     order by s1.centroid <=> s2.centroid
-    limit 10`;
+    limit 25`;
   const gone = new Set<number>();
   let merges = 0;
+
+  // Pairs below the auto threshold: one batched Gemini call decides.
+  const toCheck = pairs.filter((p) => p.sim < autoThreshold).slice(0, 15);
+  const sameKeys = new Set<number>();
+  if (toCheck.length && hasLLM() && timeLeft() > 15_000) {
+    try {
+      const res = await within(
+        samePairs(toCheck.map((p, k) => ({ k, a: `${p.a_h}. ${p.a_s ?? ""}`, b: `${p.b_h}. ${p.b_s ?? ""}` })), usage),
+        12_000,
+        "merge check",
+      );
+      res.forEach((k) => sameKeys.add(k));
+      const rows = toCheck.map((p, k) => ({ a: Number(p.a), b: Number(p.b), same: res.has(k) }));
+      await sql`insert into story_pair_checks ${sql(rows)} on conflict (a, b) do nothing`;
+    } catch (e) {
+      errors.push(`merge check: ${(e as Error).message.slice(0, 160)}`);
+    }
+  }
+
   for (const p of pairs) {
+    const isSame = p.sim >= autoThreshold || sameKeys.has(toCheck.indexOf(p));
+    if (!isSame || merges >= 10) continue;
     const [keep, drop] = p.a_n >= p.b_n ? [Number(p.a), Number(p.b)] : [Number(p.b), Number(p.a)];
     if (gone.has(keep) || gone.has(drop)) continue;
-    await sql.begin(async (tx) => {
-      await tx`update articles set story_id = ${keep} where story_id = ${drop}`;
-      await tx`update stories set merged_into = ${keep} where id = ${drop}`;
-      await tx`update stories set needs_summary = true,
-                 centroid = (select avg(embedding) from articles where story_id = ${keep} and embedding is not null)
-               where id = ${keep}`;
-    });
+    await mergeStories(keep, drop);
     gone.add(drop);
-    await refreshStories([keep]);
     merges++;
   }
   return merges;

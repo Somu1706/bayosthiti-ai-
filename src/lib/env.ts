@@ -32,6 +32,8 @@ export const env = {
   // CANDIDATE..AUTO: Gemini decides "same specific event?". Tune on live data.
   simAutoMerge: num("SIM_AUTO_MERGE", 0.9),
   simCandidate: num("SIM_CANDIDATE", 0.75),
+  // Merge pass: story pairs at or above this similarity are shown to Gemini ("same event?").
+  simMergeCheck: num("SIM_MERGE_CHECK", 0.8),
 
   runBudgetMs: num("RUN_BUDGET_MS", 50_000),
   maxSummariesPerRun: num("MAX_SUMMARIES_PER_RUN", 6),

@@ -25,6 +25,15 @@ function chat(system, user) {
       .map(([, id]) => Number(id));
     return { newsworthy: ids };
   }
+  if (system.includes("deduplicate a news feed")) {
+    const same = [...user.matchAll(/PAIR (\d+)\n\s+A: (.*)\n\s+B: (.*)/g)]
+      .filter(([, , a, b]) => {
+        const wa = new Set(a.toLowerCase().split(/\W+/).filter((w) => w.length > 3));
+        return b.toLowerCase().split(/\W+/).filter((w) => w.length > 3 && wa.has(w)).length >= 3;
+      })
+      .map(([, k]) => Number(k));
+    return { same };
+  }
   if (system.includes("deduplicate news")) {
     const matches = [...user.matchAll(/ITEM (\d+): (.*)\n[\s\S]*?candidates:\n\s+- story (\d+): (.*)/g)].map(([, item, title, story, headline]) => {
       const a = new Set(title.toLowerCase().split(/\W+/));
