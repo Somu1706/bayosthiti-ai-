@@ -1,0 +1,15 @@
+# deps / build
+node_modules
+.next
+.vercel
+*.log
+
+# env — never commit any of these
+.env
+.env.local
+.env.*.local
+.env.development
+.env.production
+
+# misc
+.DS_Store

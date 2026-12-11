@@ -1,0 +1,66 @@
+[
+  {
+    "sourceId": "openai", "externalId": "oai-1", "url": "https://openai.com/index/introducing-gpt-6-mini/",
+    "linkUrl": "https://openai.com/index/introducing-gpt-6-mini/", "title": "Introducing GPT-6 mini",
+    "content": "Today we are releasing GPT-6 mini, our most cost-efficient reasoning model. GPT-6 mini is available in the API and ChatGPT starting today at $0.25 per million input tokens.",
+    "author": "OpenAI", "publishedAt": "2026-12-10T17:00:00Z"
+  },
+  {
+    "sourceId": "x", "externalId": "1900000000000000001", "url": "https://x.com/OpenAI/status/1900000000000000001",
+    "linkUrl": "https://openai.com/index/introducing-gpt-6-mini/?utm_source=x", "title": "GPT-6 mini is here: our most cost-efficient reasoning model, rolling out in ChatGPT and the API today.",
+    "content": "GPT-6 mini is here: our most cost-efficient reasoning model, rolling out in ChatGPT and the API today.",
+    "author": "OpenAI", "authorHandle": "OpenAI", "publishedAt": "2026-12-10T16:58:00Z", "engagement": 12000
+  },
+  {
+    "sourceId": "techcrunch", "externalId": "tc-1", "url": "https://techcrunch.com/2026/12/10/openai-launches-gpt-6-mini-cheaper-reasoning-model/",
+    "linkUrl": "https://techcrunch.com/2026/12/10/openai-launches-gpt-6-mini-cheaper-reasoning-model/",
+    "title": "OpenAI launches GPT-6 mini, a cheaper reasoning model for developers",
+    "content": "OpenAI on Thursday launched GPT-6 mini, a smaller reasoning model priced at $0.25 per million input tokens, aimed at developers building agents.",
+    "author": "Jane Doe", "publishedAt": "2026-12-10T17:40:00Z"
+  },
+  {
+    "sourceId": "hn", "externalId": "46000001", "url": "https://news.ycombinator.com/item?id=46000001",
+    "linkUrl": "https://techcrunch.com/2026/12/10/openai-launches-gpt-6-mini-cheaper-reasoning-model", "title": "OpenAI launches GPT-6 mini, a cheaper reasoning model",
+    "content": "412 points and 230 comments on Hacker News.", "author": "pg", "authorHandle": "pg", "publishedAt": "2026-12-10T18:05:00Z", "engagement": 642
+  },
+  {
+    "sourceId": "x", "externalId": "1900000000000000002", "url": "https://x.com/simonw/status/1900000000000000002",
+    "linkUrl": "https://simonwillison.net/2026/Dec/10/gpt-6-mini/", "title": "My notes on GPT-6 mini: cheap reasoning model, strong on coding evals, pricing $0.25/M input tokens.",
+    "content": "My notes on GPT-6 mini: cheap reasoning model, strong on coding evals, pricing $0.25/M input tokens.",
+    "author": "Simon Willison", "authorHandle": "simonw", "publishedAt": "2026-12-10T19:00:00Z", "engagement": 800
+  },
+  {
+    "sourceId": "deepmind", "externalId": "dm-1", "url": "https://deepmind.google/discover/blog/alphafold-4/",
+    "linkUrl": "https://deepmind.google/discover/blog/alphafold-4/", "title": "AlphaFold 4 predicts protein interactions with drug molecules",
+    "content": "Google DeepMind and Isomorphic Labs today published AlphaFold 4, a research model that predicts how proteins interact with small-molecule drugs.",
+    "author": "Google DeepMind", "publishedAt": "2026-12-10T15:00:00Z"
+  },
+  {
+    "sourceId": "mittr", "externalId": "mit-1", "url": "https://www.technologyreview.com/2026/12/10/alphafold-4-drug-discovery/",
+    "linkUrl": "https://www.technologyreview.com/2026/12/10/alphafold-4-drug-discovery/", "title": "DeepMind's AlphaFold 4 could speed up drug discovery",
+    "content": "AlphaFold 4, released by Google DeepMind on Thursday, predicts protein interactions with drug molecules, a step researchers say could speed up drug discovery.",
+    "author": "Reporter", "publishedAt": "2026-12-10T18:30:00Z"
+  },
+  {
+    "sourceId": "techcrunch", "externalId": "tc-2", "url": "https://techcrunch.com/2026/12/10/acme-ai-raises-200m/",
+    "linkUrl": "https://techcrunch.com/2026/12/10/acme-ai-raises-200m/", "title": "Acme AI raises $200M Series C to build coding agents",
+    "content": "Acme AI, which builds autonomous coding agents, has raised $200 million in a Series C round led by Sequoia.",
+    "author": "John Roe", "publishedAt": "2026-12-10T14:00:00Z"
+  },
+  {
+    "sourceId": "x", "externalId": "1900000000000000003", "url": "https://x.com/karpathy/status/1900000000000000003",
+    "linkUrl": null, "title": "lol the vibes in SF today are immaculate", "content": "lol the vibes in SF today are immaculate",
+    "author": "Andrej Karpathy", "authorHandle": "karpathy", "publishedAt": "2026-12-10T19:30:00Z", "engagement": 5000
+  },
+  {
+    "sourceId": "tldr-ai", "externalId": "tldr-1", "url": "https://tldr.tech/ai/2026-12-10",
+    "linkUrl": "https://tldr.tech/ai/2026-12-10", "title": "TLDR AI 2026-12-10: GPT-6 mini, AlphaFold 4, Acme raises",
+    "content": "A daily roundup of AI news.", "author": "TLDR", "publishedAt": "2026-12-10T20:00:00Z"
+  },
+  {
+    "sourceId": "huggingface", "externalId": "hf-1", "url": "https://huggingface.co/blog/smollm4",
+    "linkUrl": "https://huggingface.co/blog/smollm4", "title": "SmolLM4: open small language models that run on a phone",
+    "content": "We are releasing SmolLM4, a family of open-weight small language models from 135M to 3B parameters under Apache 2.0.",
+    "author": "Hugging Face", "publishedAt": "2026-12-10T13:00:00Z"
+  }
+]
