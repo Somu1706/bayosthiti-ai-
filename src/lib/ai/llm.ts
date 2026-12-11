@@ -49,7 +49,8 @@ let thinkingSupported = true;
 // Model fallback chain: GEMINI_MODEL first, then models with generous free-tier limits.
 // A model that doesn't exist (404) is dropped for the life of the server; a busy (503)
 // or rate-limited (429) model is skipped for this call only.
-const CHAIN = [...new Set([env.geminiModel, "gemini-flash-lite-latest", "gemini-2.5-flash-lite", "gemini-flash-latest", "gemini-2.5-flash"])];
+// (Pinned 2.5 versions are left out: Google no longer offers them to new API keys.)
+const CHAIN = [...new Set([env.geminiModel, "gemini-flash-lite-latest", "gemini-flash-latest"])];
 const missing = new Set<string>();
 let lastModel: string | null = null;
 export const lastModelUsed = () => lastModel;
