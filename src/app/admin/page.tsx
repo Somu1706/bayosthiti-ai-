@@ -100,6 +100,15 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
         </div>
       </div>
 
+      {[...d.errors, ...p.errors].length > 0 && (
+        <div className="mt-6 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-[13px] text-amber-200">
+          <p className="font-mono text-[11px] uppercase tracking-widest">Some panels could not load (shown as empty)</p>
+          <ul className="mt-2 list-disc pl-5">
+            {[...d.errors, ...p.errors].map((e) => <li key={e}>{e}</li>)}
+          </ul>
+        </div>
+      )}
+
       {/* ------------------------------------------------------------ audience */}
       <h2 className="mt-8 mb-3 font-serif text-2xl tracking-tight">Audience · last {range}</h2>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-6">

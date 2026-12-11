@@ -12,7 +12,7 @@ function createClient() {
   if (!env.databaseUrl) throw new Error("DATABASE_URL is not set");
   const local = /localhost|127\.0\.0\.1/.test(env.databaseUrl);
   return postgres(env.databaseUrl, {
-    max: 5,
+    max: 10,
     prepare: false,
     idle_timeout: 20,
     connect_timeout: 15,
