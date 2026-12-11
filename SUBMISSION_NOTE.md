@@ -1,39 +1,22 @@
 # Signal — submission note
 
-**Live site:** https://bayosthiti-ai.vercel.app  
-**Admin dashboard:** https://bayosthiti-ai.vercel.app/admin (user `admin`, password shared separately)  
-**Pipeline health (public):** https://bayosthiti-ai.vercel.app/api/status  
-**Repository:** https://github.com/Somu1706/Bayosthiti-AI-
+**Live:** https://bayosthiti-ai.vercel.app · **Admin:** https://bayosthiti-ai.vercel.app/admin (user `admin`, password shared separately) · **Repo:** https://github.com/Somu1706/Bayosthiti-AI-
 
 ## What I built
-
-Signal is a real-time AI news site. AI news breaks on X, gets confirmed on lab blogs, explained by reporters and argued about on Hacker News, usually as a dozen separate links. Signal turns that into **one story per event**. Every 10 minutes it pulls 44 hand-picked X accounts and 17 feeds (AI labs, newsrooms, Hacker News, newsletters). It filters noise, merges reports about the same event, and writes a short summary, key points and a "why it matters" line from the linked sources only. Each story page has a **coverage timeline** showing who reported it and when (e.g. "X was 42 minutes ahead of the first press report"). The **admin dashboard** shows audience analytics (visitors, engaged time, impressions → opens → source clicks, read time per story, sessions, referrers, devices) and pipeline health (run history, longest gap between runs, per-source status, noise filtered, dedup ratio, Gemini usage and cost).
-
-**Stack:** Next.js 14 on Vercel (Mumbai region) · Supabase Postgres + pgvector · Google Gemini (embeddings + Flash-Lite) · twitterapi.io for X · cron-job.org every 10 minutes.
+Signal is a real-time AI news site that turns scattered coverage into **one story per event**. Every 10 minutes it pulls 44 X accounts and 17 feeds (AI labs, newsrooms, Hacker News, newsletters), filters noise, merges reports about the same event, and summarizes each story from its sources only, with a "why it matters" line and links to every original. Story pages show a **coverage timeline** (e.g. "X was 42 minutes ahead of the press"). The **admin dashboard** tracks visitors, engaged time, impressions → opens → source clicks, read time per story and sessions, plus pipeline health: run history, longest gap between runs, source status and AI cost.
+*Stack:* Next.js on Vercel · Supabase Postgres + pgvector · Gemini · twitterapi.io · cron-job.org.
 
 ## Key decisions and trade-offs
+- **Layered dedup:** exact link match → embedding similarity in pgvector → Gemini decides only borderline cases ("same specific event?") → a merge pass for duplicates that slip through.
+- **Trust signals:** social-only stories are marked *developing* until press or an official source confirms them. Ranking weighs independent sources and source quality, not just virality.
+- **X without the official API:** Nitter was down, so I used twitterapi.io (cheap, unofficial). The official API is a one-variable swap.
+- **Free-tier design:** paced, rotating X searches, batched Gemini calls with model fallback, and first-party cookieless analytics that count only active reading time.
 
-- **Dedup in layers, cheapest first.** (1) Exact canonical-link match: a tweet linking the OpenAI post joins that post's story. (2) Cosine similarity of Gemini embeddings against the last 72h of story centroids in pgvector. (3) Gemini decides only the borderline band, with one question: "same specific event?" Same company is not enough. (4) A merge pass re-checks likely duplicate pairs and remembers its decisions.
-- **Trust over volume.** Stories seen only on social media or Hacker News are labelled *developing* until press or an official source confirms them. Newsletter digests can confirm a story but never create one. Ranking blends importance, independent sources, source quality and engagement, so a viral post doesn't outrank a major release.
-- **X without the official API.** Nitter mirrors were down, so I used twitterapi.io's search, which is cheap but unofficial. The official X API v2 is a one-variable swap.
-- **Free-tier friendly by design.** X searches are grouped (11 accounts each) and rotate between runs to respect a 1-request-per-5-seconds limit. Gemini calls are batched, capped per run, and fall back across models when one is busy or rate-limited. The site still works without an AI key (extractive summaries, lexical dedup).
-- **Analytics built in-house.** No third-party tracker and no cookies. Time on site counts only while the tab is visible *and* the reader was recently active. Bots and my own admin visits are excluded.
-
-## What broke in production, and how I fixed it
-
-- **Runs timed out.** Vercel ran functions in the US while the database is in Mumbai, so each query crossed the world. Fix: pinned functions to Mumbai (`bom1`), batched database writes, and gave every phase a hard deadline inside Vercel's 60-second limit. Leftover work carries over to the next run.
-- **A stuck database lock.** The schema setup ran on every cold start and could wait behind a killed run. Fix: setup now runs once, with lock timeouts.
-- **Provider limits.** twitterapi.io's free tier (1 request / 5s), Gemini 503/429/404 errors, and Reddit blocking cloud servers. Fix: paced and rotating X searches, a Gemini model fallback chain with quota-aware summaries, and Reddit switched off.
-- **X returned zero posts.** A secret-protected diagnostic (`/api/ingest?debug=x`) showed the searches worked, but the window since the last run was too short. Fix: always look back at least 60 minutes.
-- **Duplicates slipped through** while Gemini was rate-limited. Fix: embedding backfill plus a Gemini-checked merge pass.
+## What broke and what's rough
+- Runs timed out because Vercel ran in the US while the database is in Mumbai. Fixed with region pinning, batched writes and hard per-phase deadlines.
+- Hit free-tier limits (X: 1 request / 5s; Gemini 429/503) and Reddit blocking cloud servers. Fixed with pacing, fallbacks and disabling Reddit.
+- X returned 0 posts because the search window was too short (found with a diagnostic endpoint). The admin page timed out on a stuck query, so each panel is now time-boxed and failures are shown.
+- **Still rough:** similarity thresholds aren't tuned on labelled data, X covers a curated account list only, Gemini's free tier limits summaries per run, and analytics counts browsers, not people.
 
 ## How I used AI tools
-
-I used AI throughout this project. I used it to research the AI-news landscape (newsletters like TLDR AI, The Rundown and AINews, and current options for getting data from X), to plan the scope, and to write most of the code. It also guided me step by step through deployment: setting up Supabase, Vercel, twitterapi.io and the 10-minute schedule. When the live site ran into problems, we debugged them together using the run logs, the public status endpoint and a small diagnostic. The commit history shows that process, from my first version to each production fix. Working this way let me ship and harden a complete product within the challenge window. It also taught me a lot about how a real pipeline fails, and how to make it observable enough to fix.
-
-## What's rough / next steps
-
-- Similarity thresholds (0.75 / 0.90, merge check 0.80) are starting points, not tuned on a labelled set. Next: label ~100 story pairs and measure precision/recall.
-- X coverage is a curated account list with no trend discovery, and depends on a third-party API. A paid tier would allow fetching every group on every run.
-- Gemini's free tier limits how many summaries are written per run. New stories show an extractive summary until their turn.
-- Analytics counts browsers, not people, and there are no retention cohorts yet.
+I used AI throughout: to research the AI-news landscape and options for X data, plan the scope, write most of the code, and guide me step by step through deploying on Supabase, Vercel and cron-job.org. When the live site broke, we debugged it together using run logs, a status endpoint and diagnostics. The commit history shows that process. It let me ship and harden a complete product in the time window, and I learned how real pipelines fail and how to make them observable.
