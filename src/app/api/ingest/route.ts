@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { env } from "@/lib/env";
 import { runIngestion } from "@/lib/ingest/run";
+import { debugX } from "@/lib/ingest/x-debug";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -16,6 +17,7 @@ function authorized(req: NextRequest) {
 
 async function handle(req: NextRequest) {
   if (!authorized(req)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  if (req.nextUrl.searchParams.get("debug") === "x") return NextResponse.json(await debugX());
   const ua = req.headers.get("user-agent") ?? "";
   const trigger = (req.nextUrl.searchParams.get("trigger") ?? (ua.includes("vercel-cron") ? "vercel-cron" : "cron")).slice(0, 32);
   const result = await runIngestion(trigger);
