@@ -226,7 +226,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
                     <tr key={s.id} className="border-t border-[var(--border)] align-top">
                       <td className="py-1.5 pr-3"><span className="font-medium">{s.name}</span> <span className="font-mono text-[11px] text-[var(--muted)]">{s.kind}</span></td>
                       <td className="pr-3">
-                        {ok ? <span className="text-[var(--accent)]">● healthy</span> : s.last_fetched_at ? (
+                        {!s.enabled ? <span className="text-[var(--muted)]">○ disabled</span> : ok ? <span className="text-[var(--accent)]">● healthy</span> : s.last_fetched_at ? (
                           <span className="text-rose-400" title={s.last_error ?? ""}>● failing ×{s.consecutive_failures}<span className="block max-w-[260px] truncate text-[11px] text-[var(--muted)]">{s.last_error}</span></span>
                         ) : <span className="text-[var(--muted)]">○ pending</span>}
                       </td>

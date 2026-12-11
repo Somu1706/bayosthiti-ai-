@@ -16,10 +16,11 @@ export const env = {
   adminUser: process.env.ADMIN_USER ?? "admin",
   adminPassword: process.env.ADMIN_PASSWORD ?? "",
 
-  // Google Gemini (ai.google.dev). The chat model is configurable because Google
-  // retires model versions; "gemini-flash-latest" tracks the current Flash model.
+  // Google Gemini (ai.google.dev). The chat model is configurable because Google retires
+  // model versions. Flash-Lite has the most generous free-tier limits; if it is busy or
+  // unavailable, src/lib/ai/llm.ts falls back to other Flash models automatically.
   geminiKey: process.env.GEMINI_API_KEY ?? "",
-  geminiModel: process.env.GEMINI_MODEL ?? "gemini-flash-latest",
+  geminiModel: process.env.GEMINI_MODEL ?? "gemini-flash-lite-latest",
   geminiEmbedModel: process.env.GEMINI_EMBED_MODEL ?? "gemini-embedding-001",
   geminiBase: (process.env.GEMINI_BASE_URL ?? "https://generativelanguage.googleapis.com/v1beta").replace(/\/$/, ""),
 
@@ -33,7 +34,7 @@ export const env = {
   simCandidate: num("SIM_CANDIDATE", 0.75),
 
   runBudgetMs: num("RUN_BUDGET_MS", 50_000),
-  maxSummariesPerRun: num("MAX_SUMMARIES_PER_RUN", 10),
+  maxSummariesPerRun: num("MAX_SUMMARIES_PER_RUN", 6),
   staleAfterMs: num("STALE_AFTER_MS", 12 * 60_000),
 };
 

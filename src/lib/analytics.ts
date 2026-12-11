@@ -140,11 +140,11 @@ export async function getPipeline() {
       select id, trigger, status, started_at, duration_ms, items_fetched, items_new, stories_created, stories_updated,
              stories_merged, summaries_written, llm_calls, errors
       from ingestion_runs where status <> 'skipped' order by started_at desc limit 25`,
-    sql<{ id: string; name: string; kind: string; tier: string; last_success_at: Date | null; last_fetched_at: Date | null; last_error: string | null; last_item_count: number | null; consecutive_failures: number; articles_24h: number; in_stories: number }[]>`
-      select s.id, s.name, s.kind, s.tier, s.last_success_at, s.last_fetched_at, s.last_error, s.last_item_count, s.consecutive_failures,
+    sql<{ id: string; name: string; kind: string; tier: string; enabled: boolean; last_success_at: Date | null; last_fetched_at: Date | null; last_error: string | null; last_item_count: number | null; consecutive_failures: number; articles_24h: number; in_stories: number }[]>`
+      select s.id, s.name, s.kind, s.tier, s.enabled, s.last_success_at, s.last_fetched_at, s.last_error, s.last_item_count, s.consecutive_failures,
              (select count(*)::int from articles a where a.source_id = s.id and a.fetched_at > now() - interval '24 hours') as articles_24h,
              (select count(*)::int from articles a where a.source_id = s.id and a.story_id is not null and a.fetched_at > now() - interval '24 hours') as in_stories
-      from sources s order by s.tier, s.name`,
+      from sources s order by s.enabled desc, s.tier, s.name`,
     sql<{ articles: number; clustered: number; irrelevant: number; stories: number; multi: number; x_first: number }[]>`
       select (select count(*)::int from articles where fetched_at > now() - interval '24 hours') as articles,
              (select count(*)::int from articles where fetched_at > now() - interval '24 hours' and story_id is not null) as clustered,

@@ -14,6 +14,8 @@ export interface SourceDef {
   tier: Tier;
   /** Only keep items mentioning AI keywords (for general-tech feeds). */
   filterAI?: boolean;
+  /** Set false to stop fetching a source (it stays listed in admin as disabled). */
+  enabled?: boolean;
 }
 
 export const SOURCES: SourceDef[] = [
@@ -32,10 +34,11 @@ export const SOURCES: SourceDef[] = [
   { id: "decoder", name: "The Decoder", kind: "rss", url: "https://the-decoder.com/feed/", homepage: "https://the-decoder.com", weight: 1.0, tier: "media" },
   { id: "simonw", name: "Simon Willison", kind: "rss", url: "https://simonwillison.net/atom/everything/", homepage: "https://simonwillison.net", weight: 1.1, tier: "media" },
 
-  // Tier 3 — community signal
+  // Tier 3 — community signal. Reddit blocks requests from cloud servers (HTTP 403),
+  // so its two sources are switched off; set enabled: true to try again.
   { id: "hn", name: "Hacker News", kind: "hn", homepage: "https://news.ycombinator.com", weight: 1.0, tier: "community" },
-  { id: "r-localllama", name: "r/LocalLLaMA", kind: "reddit", url: "LocalLLaMA", homepage: "https://www.reddit.com/r/LocalLLaMA/", weight: 0.9, tier: "community" },
-  { id: "r-machinelearning", name: "r/MachineLearning", kind: "reddit", url: "MachineLearning", homepage: "https://www.reddit.com/r/MachineLearning/", weight: 0.9, tier: "community" },
+  { id: "r-localllama", name: "r/LocalLLaMA", kind: "reddit", url: "LocalLLaMA", homepage: "https://www.reddit.com/r/LocalLLaMA/", weight: 0.9, tier: "community", enabled: false },
+  { id: "r-machinelearning", name: "r/MachineLearning", kind: "reddit", url: "MachineLearning", homepage: "https://www.reddit.com/r/MachineLearning/", weight: 0.9, tier: "community", enabled: false },
 
   // Tier 4 — newsletters (editorial confirmation, slower)
   { id: "tldr-ai", name: "TLDR AI", kind: "rss", url: "https://tldr.tech/api/rss/ai", homepage: "https://tldr.tech/ai", weight: 0.9, tier: "newsletter" },

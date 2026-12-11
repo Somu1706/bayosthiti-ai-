@@ -56,6 +56,13 @@ const server = http.createServer((req, res) => {
     if (req.url.includes(":batchEmbedContents")) {
       return res.end(JSON.stringify({ embeddings: data.requests.map((r) => ({ values: embedText(r.content.parts[0].text) })) }));
     }
+    // MOCK_FAIL_MODELS="model:status,..." simulates missing / rate-limited models.
+    const fail = Object.fromEntries((process.env.MOCK_FAIL_MODELS ?? "").split(",").filter(Boolean).map((x) => x.split(":")));
+    const model = (req.url.match(/models\/([^:]+):/) ?? [])[1];
+    if (model && fail[model]) {
+      res.statusCode = Number(fail[model]);
+      return res.end(JSON.stringify({ error: { code: res.statusCode, message: `mock ${res.statusCode} for ${model}` } }));
+    }
     if (req.url.includes(":generateContent")) {
       const system = data.systemInstruction?.parts?.[0]?.text ?? "";
       const user = data.contents?.[0]?.parts?.[0]?.text ?? "";

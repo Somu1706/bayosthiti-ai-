@@ -22,9 +22,9 @@ async function gemini(path: string, body: unknown, timeoutMs: number) {
     });
     if (res.ok) return res.json();
     const text = await res.text().catch(() => "");
-    // Free-tier rate limits: back off once, then give up (caller falls back).
-    if ((res.status === 429 || res.status >= 500) && attempt === 0) {
-      await new Promise((r) => setTimeout(r, 1500));
+    // Transient server errors: retry once. 429/404 are handled by the model fallback chain.
+    if (res.status >= 500 && res.status !== 503 && attempt === 0) {
+      await new Promise((r) => setTimeout(r, 1000));
       continue;
     }
     throw new Error(`gemini ${res.status}: ${text.slice(0, 300)}`);
@@ -46,6 +46,14 @@ function parseJson<T>(raw: string): T {
 // tokens can't eat the output budget). Models that reject the setting are retried without it.
 let thinkingSupported = true;
 
+// Model fallback chain: GEMINI_MODEL first, then models with generous free-tier limits.
+// A model that doesn't exist (404) is dropped for the life of the server; a busy (503)
+// or rate-limited (429) model is skipped for this call only.
+const CHAIN = [...new Set([env.geminiModel, "gemini-flash-lite-latest", "gemini-2.5-flash-lite", "gemini-flash-latest", "gemini-2.5-flash"])];
+const missing = new Set<string>();
+let lastModel: string | null = null;
+export const lastModelUsed = () => lastModel;
+
 export async function chatJSON<T>(system: string, user: string, usage: Usage, maxTokens = 900, timeoutMs = 20_000): Promise<T> {
   usage.calls++;
   const body = (withThinkingOff: boolean) => ({
@@ -58,15 +66,33 @@ export async function chatJSON<T>(system: string, user: string, usage: Usage, ma
       ...(withThinkingOff ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
     },
   });
-  let data;
-  try {
-    data = await gemini(`models/${env.geminiModel}:generateContent`, body(thinkingSupported), timeoutMs);
-  } catch (e) {
-    if (!thinkingSupported || !/gemini 400/.test((e as Error).message)) throw e;
-    thinkingSupported = false;
-    usage.calls++;
-    data = await gemini(`models/${env.geminiModel}:generateContent`, body(false), timeoutMs);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let data: any;
+  let lastErr: Error | null = null;
+  const started = Date.now();
+  for (const model of CHAIN) {
+    if (missing.has(model)) continue;
+    if (Date.now() - started > timeoutMs) break;
+    try {
+      try {
+        data = await gemini(`models/${model}:generateContent`, body(thinkingSupported), timeoutMs);
+      } catch (e) {
+        if (!thinkingSupported || !/gemini 400/.test((e as Error).message)) throw e;
+        thinkingSupported = false;
+        usage.calls++;
+        data = await gemini(`models/${model}:generateContent`, body(false), timeoutMs);
+      }
+      lastModel = model;
+      break;
+    } catch (e) {
+      lastErr = e as Error;
+      const m = lastErr.message;
+      if (/gemini 404/.test(m)) missing.add(model);
+      if (!/gemini (404|429|503)/.test(m)) throw lastErr;
+      usage.calls++;
+    }
   }
+  if (!data) throw lastErr ?? new Error("gemini: no model available");
   usage.tokens += data.usageMetadata?.totalTokenCount ?? 0;
   const text: string = (data.candidates?.[0]?.content?.parts ?? []).map((p: { text?: string }) => p.text ?? "").join("");
   return parseJson<T>(text || "{}");

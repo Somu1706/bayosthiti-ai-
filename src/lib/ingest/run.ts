@@ -2,7 +2,7 @@ import { sql, migrate, vec } from "../db";
 import { env, hasLLM } from "../env";
 import { SOURCES, type SourceDef } from "../sources";
 import { firstSentences, hashUrl, jaccard, tokens as tokenize, truncate } from "../text";
-import { Usage, embedBatch } from "../ai/llm";
+import { Usage, embedBatch, lastModelUsed } from "../ai/llm";
 import {
   adjudicate,
   fallbackSummary,
@@ -163,10 +163,10 @@ export async function runIngestion(trigger: string): Promise<RunResult> {
 
   try {
     // Sources are defined in code (src/lib/sources.ts) and synced every run.
-    const defs = SOURCES.map((s) => ({ id: s.id, name: s.name, kind: s.kind, url: s.url ?? null, homepage: s.homepage, weight: s.weight, tier: s.tier }));
+    const defs = SOURCES.map((s) => ({ id: s.id, name: s.name, kind: s.kind, url: s.url ?? null, homepage: s.homepage, weight: s.weight, tier: s.tier, enabled: s.enabled !== false }));
     await sql`insert into sources ${sql(defs)}
               on conflict (id) do update set name = excluded.name, kind = excluded.kind, url = excluded.url,
-                homepage = excluded.homepage, weight = excluded.weight, tier = excluded.tier`;
+                homepage = excluded.homepage, weight = excluded.weight, tier = excluded.tier, enabled = excluded.enabled`;
     const state = await sql<{ id: string; last_success_at: Date | null; enabled: boolean }[]>`select id, last_success_at, enabled from sources`;
     const lastSuccess = new Map(state.map((s) => [s.id, s.last_success_at]));
     const enabled = new Set(state.filter((s) => s.enabled).map((s) => s.id));
@@ -176,7 +176,7 @@ export async function runIngestion(trigger: string): Promise<RunResult> {
       SOURCES.filter((s) => enabled.has(s.id)).map(async (src) => {
         const st = Date.now();
         try {
-          const { items, note } = await within(fetchSource(src, lastSuccess.get(src.id) ?? null), 18_000, src.id);
+          const { items, note } = await within(fetchSource(src, lastSuccess.get(src.id) ?? null), src.kind === "x" ? 26_000 : 18_000, src.id);
           const fresh = await upsertItems(items);
           perSource[src.id] = { fetched: items.length, new: fresh, ms: Date.now() - st, note };
           result.itemsFetched += items.length;
@@ -478,8 +478,9 @@ async function summarizePending(usage: Usage, timeLeft: () => number, errors: st
     order by (summarized_at is null) desc, base_score desc, last_updated_at desc
     limit ${env.maxSummariesPerRun}`;
   let written = 0;
+  let quotaHit = false;
   const queue = [...pending];
-  // Two workers: fast enough, and gentle on Gemini free-tier rate limits.
+  // One at a time: gentle on Gemini free-tier rate limits. Stop calling Gemini once quota is hit.
   const worker = async () => {
     while (queue.length && timeLeft() > 15_000) {
       const story = queue.shift()!;
@@ -495,15 +496,22 @@ async function summarizePending(usage: Usage, timeLeft: () => number, errors: st
       }));
       let s;
       let by = "extractive";
-      if (hasLLM()) {
+      if (hasLLM() && !quotaHit) {
         try {
           s = await summarizeStory(inputs, usage);
-          by = env.geminiModel;
+          by = lastModelUsed() ?? env.geminiModel;
         } catch (e) {
-          errors.push(`summary ${story.id}: ${(e as Error).message.slice(0, 160)}`);
+          const msg = (e as Error).message;
+          errors.push(`summary ${story.id}: ${msg.slice(0, 160)}`);
+          if (/gemini (429|503)/.test(msg)) quotaHit = true;
         }
       }
-      s ??= fallbackSummary(inputs);
+      if (!s) {
+        // Leave it for the next run rather than publishing an extractive summary,
+        // unless Gemini is off entirely.
+        if (hasLLM()) continue;
+        s = fallbackSummary(inputs);
+      }
       await sql`
         update stories set headline = ${s.headline}, summary = ${s.summary}, key_points = ${sql.json(s.key_points)},
           why_it_matters = ${s.why_it_matters}, category = ${s.category}, entities = ${sql.json(s.entities)},
@@ -515,7 +523,7 @@ async function summarizePending(usage: Usage, timeLeft: () => number, errors: st
       written++;
     }
   };
-  await Promise.all([worker(), worker()]);
+  await worker();
   if (pending.length) await refreshStories(pending.map((p) => Number(p.id)));
   return written;
 }
