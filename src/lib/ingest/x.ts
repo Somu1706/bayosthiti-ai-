@@ -12,13 +12,15 @@ import { fetchWithTimeout, type FetchResult, type RawItem } from "./types";
  */
 
 const MAX_QUERY = 480;
+// Long OR lists can make X search return nothing, so each search covers at most 11 accounts.
+const MAX_ACCOUNTS_PER_QUERY = Number(process.env.X_ACCOUNTS_PER_QUERY ?? 11);
 
-function chunkQueries(prefix: string, suffix: string): string[] {
+export function chunkQueries(prefix: string, suffix: string): string[] {
   const queries: string[] = [];
   let current: string[] = [];
   const build = (hs: string[]) => `${prefix}(${hs.map((h) => `from:${h}`).join(" OR ")})${suffix}`;
   for (const { handle } of X_ACCOUNTS) {
-    if (build([...current, handle]).length > MAX_QUERY && current.length) {
+    if ((build([...current, handle]).length > MAX_QUERY || current.length >= MAX_ACCOUNTS_PER_QUERY) && current.length) {
       queries.push(build(current));
       current = [];
     }
@@ -71,7 +73,12 @@ type Any = any;
 
 async function viaTwitterApiIo(src: SourceDef, since: Date, maxPages: number): Promise<NormalTweet[]> {
   const sinceUnix = Math.floor(since.getTime() / 1000);
-  const queries = chunkQueries("", ` -filter:replies -filter:retweets since_time:${sinceUnix}`);
+  const all = chunkQueries("", ` -filter:replies -filter:retweets since_time:${sinceUnix}`);
+  // Free tier: 1 request / 5s. Each run searches QUERIES_PER_RUN groups, rotating every
+  // 10 minutes, so every group is searched at least every ~20 minutes (window is >= 60 min).
+  const perRun = Math.min(all.length, Number(process.env.X_QUERIES_PER_RUN ?? 2));
+  const start = Math.floor(Date.now() / 600_000) * perRun;
+  const queries = Array.from({ length: perRun }, (_, k) => all[(start + k) % all.length]);
   const out: NormalTweet[] = [];
   // twitterapi.io's free tier allows one request every 5 seconds, so requests go
   // one at a time with a gap (paid tiers can set TWITTERAPI_IO_GAP_MS=0).
@@ -175,8 +182,11 @@ export function xProvider(): "twitterapi.io" | "x-api" | null {
 export async function fetchX(src: SourceDef, lastSuccess: Date | null): Promise<FetchResult> {
   const provider = xProvider();
   if (!provider) throw new Error("X not configured: set TWITTERAPI_IO_KEY or X_BEARER_TOKEN");
-  // Overlap a few minutes with the previous window; the first run looks back 3 hours.
-  const since = lastSuccess ? new Date(lastSuccess.getTime() - 5 * 60_000) : new Date(Date.now() - 3 * 3600_000);
+  // Look back at least 60 minutes (groups rotate between runs; duplicates are ignored on insert).
+  // The first run looks back 3 hours.
+  const since = lastSuccess
+    ? new Date(Math.min(lastSuccess.getTime() - 5 * 60_000, Date.now() - 60 * 60_000))
+    : new Date(Date.now() - 3 * 3600_000);
   const tweets = provider === "twitterapi.io" ? await viaTwitterApiIo(src, since, 1) : await viaOfficial(src, since);
   const seen = new Set<string>();
   const items = tweets

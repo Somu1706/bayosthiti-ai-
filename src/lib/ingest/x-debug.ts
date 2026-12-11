@@ -1,4 +1,5 @@
 import { env } from "../env";
+import { chunkQueries } from "./x";
 
 /**
  * Diagnostic for the X source (GET /api/ingest?key=<CRON_SECRET>&debug=x).
@@ -8,11 +9,13 @@ import { env } from "../env";
 export async function debugX() {
   if (!env.twitterApiIoKey) return { error: "TWITTERAPI_IO_KEY not set" };
   const since = Math.floor(Date.now() / 1000) - 24 * 3600;
+  const suffix = ` -filter:replies -filter:retweets since_time:${since}`;
+  const chunks = chunkQueries("", suffix);
+  const big = `(${["OpenAI", "OpenAIDevs", "AnthropicAI", "claudeai", "GoogleDeepMind", "GoogleAI", "GeminiApp", "AIatMeta", "MistralAI", "xai", "deepseek_ai", "Alibaba_Qwen", "huggingface", "NVIDIAAIDev", "perplexity_ai", "cursor_ai", "MSFTResearch", "cohere", "StabilityAI", "runwayml", "elevenlabsio", "lmarena_ai"].map((h) => `from:${h}`).join(" OR ")})${suffix}`;
   const probes: Record<string, string> = {
-    simple: "from:OpenAI",
-    simple_since: `from:OpenAI since_time:${since}`,
-    or_two: "(from:OpenAI OR from:AnthropicAI)",
-    or_two_filters: `(from:OpenAI OR from:AnthropicAI) -filter:replies -filter:retweets since_time:${since}`,
+    old_22_accounts_24h: big,
+    new_group1_24h: chunks[0],
+    new_group2_24h: chunks[1],
   };
   const out: Record<string, unknown> = {};
   for (const [name, q] of Object.entries(probes)) {
