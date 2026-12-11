@@ -139,6 +139,7 @@ export async function runIngestion(trigger: string): Promise<RunResult> {
 
   // Only one run at a time (advisory lock serialises the check-and-insert).
   const runId = await sql.begin(async (tx) => {
+    await tx`set local lock_timeout = '5s'`;
     await tx`select pg_advisory_xact_lock(424242)`;
     await tx`update ingestion_runs set status = 'failed', finished_at = now(), errors = errors || '["timed out / killed"]'::jsonb
              where status = 'running' and started_at < now() - interval '2 minutes'`;
@@ -153,6 +154,12 @@ export async function runIngestion(trigger: string): Promise<RunResult> {
 
   const perSource: Record<string, { fetched: number; new: number; ms: number; error?: string; note?: string }> = {};
   let irrelevant = 0;
+  // Phase timings (ms since start), stored with the run and printed to the function log.
+  const phases: Record<string, number> = { locked: Date.now() - t0 };
+  const mark = (name: string) => {
+    phases[name] = Date.now() - t0;
+    console.log(`[ingest ${runId}] ${name} at ${phases[name]}ms`);
+  };
 
   try {
     // Sources are defined in code (src/lib/sources.ts) and synced every run.
@@ -186,9 +193,10 @@ export async function runIngestion(trigger: string): Promise<RunResult> {
       }),
     );
 
+    mark("fetched");
     // Save fetch results now, so the dashboard shows them even if the run is cut off later.
     await sql`update ingestion_runs set items_fetched = ${result.itemsFetched}, items_new = ${result.itemsNew},
-              per_source = ${sql.json(perSource)}, errors = ${sql.json(errors)} where id = ${runId}`;
+              per_source = ${sql.json({ ...perSource, _phases: phases })}, errors = ${sql.json(errors)} where id = ${runId}`;
 
     // Newest first, capped: a big backlog is worked off over several runs.
     const fresh = timeLeft() < 25_000 ? [] : await sql<NewArticle[]>`
@@ -212,6 +220,7 @@ export async function runIngestion(trigger: string): Promise<RunResult> {
         errors.push((e as Error).message);
         return new Set(social.map((a) => Number(a.id))); // keep everything rather than lose news
       });
+      mark("filtered");
       const dropIds = social.filter((a) => !keep.has(Number(a.id))).map((a) => a.id);
       if (dropIds.length) {
         await sql`update articles set status = 'irrelevant' where id in ${sql(dropIds)}`;
@@ -235,6 +244,7 @@ export async function runIngestion(trigger: string): Promise<RunResult> {
         }
       }
 
+      mark("embedded");
       // Lexical fallback universe (tokens of recent stories), kept in memory.
       const recentTokens = new Map<number, { headline: string; tokens: string[] }>();
       for (const s of await sql<{ id: number; headline: string; tokens: string | null }[]>`
@@ -357,6 +367,7 @@ export async function runIngestion(trigger: string): Promise<RunResult> {
         }
       }
 
+      mark("clustered");
       for (const id of touched) {
         const st = recentTokens.get(id);
         if (st) await sql`update stories set tokens = ${st.tokens.join(" ")} where id = ${id}`;
@@ -369,7 +380,9 @@ export async function runIngestion(trigger: string): Promise<RunResult> {
     // 6. Merge pass.
     if (timeLeft() > 10_000) result.storiesMerged = await mergePass();
     // 7. Summaries.
+    mark("merged");
     if (timeLeft() > 15_000) result.summariesWritten = await summarizePending(usage, timeLeft, errors);
+    mark("summarized");
 
     result.status = errors.length ? "partial" : "success";
   } catch (e) {
@@ -383,8 +396,9 @@ export async function runIngestion(trigger: string): Promise<RunResult> {
         stories_created = ${result.storiesCreated}, stories_updated = ${result.storiesUpdated},
         stories_merged = ${result.storiesMerged}, summaries_written = ${result.summariesWritten},
         llm_calls = ${usage.calls}, llm_tokens = ${usage.tokens},
-        per_source = ${sql.json(perSource)}, errors = ${sql.json(errors)}
+        per_source = ${sql.json({ ...perSource, _phases: phases })}, errors = ${sql.json(errors)}
       where id = ${runId}`;
+    console.log(`[ingest ${runId}] ${result.status} in ${result.durationMs}ms`, JSON.stringify({ phases, errors: errors.slice(0, 5) }));
   }
   return result;
 }

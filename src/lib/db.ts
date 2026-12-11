@@ -165,17 +165,35 @@ create index if not exists sig_events_story_idx on analytics_events (story_id) w
 
 -- The app connects as the database owner. Enabling RLS with no policies blocks the
 -- public Supabase REST API (anon key) from reading or writing these tables.
-alter table sources enable row level security;
-alter table stories enable row level security;
-alter table articles enable row level security;
-alter table ingestion_runs enable row level security;
-alter table analytics_events enable row level security;
+do $$
+declare t text;
+begin
+  foreach t in array array['sources', 'stories', 'articles', 'ingestion_runs', 'analytics_events'] loop
+    if not (select relrowsecurity from pg_class where oid = ('public.' || t)::regclass) then
+      execute format('alter table public.%I enable row level security', t);
+    end if;
+  end loop;
+end $$;
 `;
+
+async function runMigration() {
+  // Fast path: the current schema is already in place -> no DDL, no table locks.
+  const [row] = await sql<{ ready: boolean }[]>`
+    select exists (
+      select 1 from information_schema.columns
+      where table_schema = 'public' and table_name = 'analytics_events' and column_name = 'session_id'
+    ) as ready`;
+  if (row?.ready) return;
+  // First run only. lock_timeout makes DDL fail fast instead of queueing behind a stuck session.
+  await sql.begin(async (tx) => {
+    await tx`set local lock_timeout = '8s'`;
+    await tx.unsafe(SCHEMA);
+  });
+}
 
 export function migrate(): Promise<void> {
   if (!globalThis.__migrated) {
-    globalThis.__migrated = sql
-      .unsafe(SCHEMA)
+    globalThis.__migrated = runMigration()
       .then(() => undefined)
       .catch((err) => {
         globalThis.__migrated = undefined;
