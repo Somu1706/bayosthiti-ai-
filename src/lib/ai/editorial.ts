@@ -23,8 +23,10 @@ export async function filterNewsworthy(items: RelevanceInput[], usage: Usage): P
   if (!hasLLM()) return new Set(items.filter((x) => heuristicNewsworthy(x.text)).map((x) => x.i));
 
   const keep = new Set<number>();
-  for (let start = 0; start < items.length; start += 40) {
-    const batch = items.slice(start, start + 40);
+  const batches: RelevanceInput[][] = [];
+  for (let start = 0; start < items.length; start += 40) batches.push(items.slice(start, start + 40));
+  // Batches run in parallel so a big backlog doesn't eat the run's time budget.
+  await Promise.all(batches.map(async (batch) => {
     const list = batch.map((x) => `[${x.i}] @${x.author}: ${truncate(x.text, 400)}`).join("\n");
     try {
       const res = await chatJSON<{ newsworthy: number[] }>(
@@ -37,7 +39,7 @@ export async function filterNewsworthy(items: RelevanceInput[], usage: Usage): P
     } catch {
       for (const x of batch) if (heuristicNewsworthy(x.text)) keep.add(x.i);
     }
-  }
+  }));
   return keep;
 }
 
@@ -136,6 +138,7 @@ Return JSON with:
     material,
     usage,
     700,
+    12_000, // summaries are short; keep each call well inside the run's time budget
   );
 
   const category = CATEGORIES.includes(res.category as Category) ? (res.category as Category) : guessCategory(material);

@@ -115,6 +115,14 @@ async function upsertItems(items: RawItem[]): Promise<number> {
   return res.filter((r) => r.inserted).length;
 }
 
+/** Resolve within `ms` or reject, so one slow source or API can't stall the whole run. */
+function within<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`${label}: timed out after ${Math.round(ms / 1000)}s`)), ms);
+    p.then((v) => (clearTimeout(t), resolve(v)), (e) => (clearTimeout(t), reject(e)));
+  });
+}
+
 const itemText = (a: { title: string; content: string | null }) => `${a.title}. ${truncate(a.content ?? "", 500)}`;
 
 export async function runIngestion(trigger: string): Promise<RunResult> {
@@ -133,7 +141,7 @@ export async function runIngestion(trigger: string): Promise<RunResult> {
   const runId = await sql.begin(async (tx) => {
     await tx`select pg_advisory_xact_lock(424242)`;
     await tx`update ingestion_runs set status = 'failed', finished_at = now(), errors = errors || '["timed out / killed"]'::jsonb
-             where status = 'running' and started_at < now() - interval '4 minutes'`;
+             where status = 'running' and started_at < now() - interval '2 minutes'`;
     const rows = await tx<{ id: number }[]>`
       insert into ingestion_runs (trigger) select ${trigger}
       where not exists (select 1 from ingestion_runs where status = 'running')
@@ -161,7 +169,7 @@ export async function runIngestion(trigger: string): Promise<RunResult> {
       SOURCES.filter((s) => enabled.has(s.id)).map(async (src) => {
         const st = Date.now();
         try {
-          const { items, note } = await fetchSource(src, lastSuccess.get(src.id) ?? null);
+          const { items, note } = await within(fetchSource(src, lastSuccess.get(src.id) ?? null), 18_000, src.id);
           const fresh = await upsertItems(items);
           perSource[src.id] = { fetched: items.length, new: fresh, ms: Date.now() - st, note };
           result.itemsFetched += items.length;
@@ -178,19 +186,32 @@ export async function runIngestion(trigger: string): Promise<RunResult> {
       }),
     );
 
-    const fresh = await sql<NewArticle[]>`
+    // Save fetch results now, so the dashboard shows them even if the run is cut off later.
+    await sql`update ingestion_runs set items_fetched = ${result.itemsFetched}, items_new = ${result.itemsNew},
+              per_source = ${sql.json(perSource)}, errors = ${sql.json(errors)} where id = ${runId}`;
+
+    // Newest first, capped: a big backlog is worked off over several runs.
+    const fresh = timeLeft() < 25_000 ? [] : await sql<NewArticle[]>`
       select a.id, a.source_id, s.tier, s.kind, a.title, a.content, a.url, a.link_url, a.link_hash,
              a.author, a.author_handle, a.published_at
       from articles a join sources s on s.id = a.source_id
-      where a.status = 'new' order by a.published_at asc limit 200`;
+      where a.status = 'new' order by a.published_at desc limit 100`;
+    fresh.reverse(); // cluster in chronological order
 
     if (fresh.length) {
       // 3. Noise filter for social/community posts (one batched Gemini call).
       const social = fresh.filter((a) => a.kind === "x" || a.kind === "reddit");
-      const keep = await filterNewsworthy(
-        social.map((a) => ({ i: Number(a.id), author: a.author_handle ?? a.author ?? "", text: `${a.title} ${a.content ?? ""}` })),
-        usage,
-      );
+      const keep = await within(
+        filterNewsworthy(
+          social.map((a) => ({ i: Number(a.id), author: a.author_handle ?? a.author ?? "", text: `${a.title} ${a.content ?? ""}` })),
+          usage,
+        ),
+        Math.max(5_000, Math.min(20_000, timeLeft() - 25_000)),
+        "noise filter",
+      ).catch((e) => {
+        errors.push((e as Error).message);
+        return new Set(social.map((a) => Number(a.id))); // keep everything rather than lose news
+      });
       const dropIds = social.filter((a) => !keep.has(Number(a.id))).map((a) => a.id);
       if (dropIds.length) {
         await sql`update articles set status = 'irrelevant' where id in ${sql(dropIds)}`;
@@ -202,11 +223,12 @@ export async function runIngestion(trigger: string): Promise<RunResult> {
       const embedded = new Set<number>();
       if (hasLLM() && relevant.length) {
         try {
-          const vecs = await embedBatch(relevant.map(itemText), usage);
-          for (let k = 0; k < relevant.length; k++) {
-            if (!vecs[k]) continue;
-            await sql`update articles set embedding = ${vec(vecs[k])}::vector where id = ${relevant[k].id}`;
-            embedded.add(Number(relevant[k].id));
+          const vecs = await within(embedBatch(relevant.map(itemText), usage), 20_000, "embeddings");
+          const rows = relevant.flatMap((a, k) => (vecs[k] ? [[String(a.id), vec(vecs[k])]] : []));
+          if (rows.length) {
+            await sql`update articles a set embedding = v.e::vector
+                      from (values ${sql(rows)}) as v(id, e) where a.id = v.id::bigint`;
+            for (const [id] of rows) embedded.add(Number(id));
           }
         } catch (e) {
           errors.push(`embeddings: ${(e as Error).message.slice(0, 200)}`);
@@ -308,7 +330,7 @@ export async function runIngestion(trigger: string): Promise<RunResult> {
 
       // Borderline matches: ask Gemini "same specific event?" in one batch.
       if (ambiguous.length) {
-        const decisions = hasLLM() && timeLeft() > 12_000
+        const decisions = hasLLM() && timeLeft() > 22_000
           ? await adjudicate(
               ambiguous.filter((x) => x.best.length).map<AdjudicationInput>((x) => ({
                 i: Number(x.a.id), title: x.a.title, snippet: x.a.content ?? "",
@@ -347,7 +369,7 @@ export async function runIngestion(trigger: string): Promise<RunResult> {
     // 6. Merge pass.
     if (timeLeft() > 10_000) result.storiesMerged = await mergePass();
     // 7. Summaries.
-    if (timeLeft() > 8_000) result.summariesWritten = await summarizePending(usage, timeLeft, errors);
+    if (timeLeft() > 15_000) result.summariesWritten = await summarizePending(usage, timeLeft, errors);
 
     result.status = errors.length ? "partial" : "success";
   } catch (e) {
@@ -445,7 +467,7 @@ async function summarizePending(usage: Usage, timeLeft: () => number, errors: st
   const queue = [...pending];
   // Two workers: fast enough, and gentle on Gemini free-tier rate limits.
   const worker = async () => {
-    while (queue.length && timeLeft() > 6_000) {
+    while (queue.length && timeLeft() > 15_000) {
       const story = queue.shift()!;
       const arts = await sql<{ name: string; tier: string; published_at: Date; title: string; content: string | null; url: string }[]>`
         select s.name, s.tier, a.published_at, a.title, a.content, coalesce(a.link_url, a.url) as url

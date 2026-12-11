@@ -69,16 +69,16 @@ function toItem(src: SourceDef, t: NormalTweet): RawItem | null {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
 
-async function viaTwitterApiIo(src: SourceDef, since: Date): Promise<NormalTweet[]> {
+async function viaTwitterApiIo(src: SourceDef, since: Date, maxPages: number): Promise<NormalTweet[]> {
   const sinceUnix = Math.floor(since.getTime() / 1000);
   const queries = chunkQueries("", ` -filter:replies -filter:retweets since_time:${sinceUnix}`);
   const out: NormalTweet[] = [];
   await Promise.all(
     queries.map(async (q) => {
       let cursor = "";
-      for (let page = 0; page < 3; page++) {
+      for (let page = 0; page < maxPages; page++) {
         const url = `https://api.twitterapi.io/twitter/tweet/advanced_search?queryType=Latest&query=${encodeURIComponent(q)}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
-        const res = await fetchWithTimeout(url, { headers: { "x-api-key": env.twitterApiIoKey }, timeoutMs: 20_000 });
+        const res = await fetchWithTimeout(url, { headers: { "x-api-key": env.twitterApiIoKey }, timeoutMs: 12_000 });
         const data: Any = await res.json();
         for (const t of data.tweets ?? []) {
           if (t.isReply || t.isRetweet) continue;
@@ -122,7 +122,7 @@ async function viaOfficial(src: SourceDef, since: Date): Promise<NormalTweet[]> 
       });
       const res = await fetchWithTimeout(`https://api.x.com/2/tweets/search/recent?${params}`, {
         headers: { authorization: `Bearer ${env.xBearerToken}` },
-        timeoutMs: 20_000,
+        timeoutMs: 12_000,
       });
       const data: Any = await res.json();
       const users = new Map<string, Any>((data.includes?.users ?? []).map((u: Any) => [u.id, u]));
@@ -158,9 +158,9 @@ export function xProvider(): "twitterapi.io" | "x-api" | null {
 export async function fetchX(src: SourceDef, lastSuccess: Date | null): Promise<FetchResult> {
   const provider = xProvider();
   if (!provider) throw new Error("X not configured: set TWITTERAPI_IO_KEY or X_BEARER_TOKEN");
-  // Overlap a few minutes with the previous window; first run looks back 8 hours.
-  const since = lastSuccess ? new Date(lastSuccess.getTime() - 5 * 60_000) : new Date(Date.now() - 8 * 3600_000);
-  const tweets = provider === "twitterapi.io" ? await viaTwitterApiIo(src, since) : await viaOfficial(src, since);
+  // Overlap a few minutes with the previous window; the first run looks back 3 hours.
+  const since = lastSuccess ? new Date(lastSuccess.getTime() - 5 * 60_000) : new Date(Date.now() - 3 * 3600_000);
+  const tweets = provider === "twitterapi.io" ? await viaTwitterApiIo(src, since, lastSuccess ? 1 : 2) : await viaOfficial(src, since);
   const seen = new Set<string>();
   const items = tweets
     .filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true)))

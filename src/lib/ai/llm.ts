@@ -24,7 +24,7 @@ async function gemini(path: string, body: unknown, timeoutMs: number) {
     const text = await res.text().catch(() => "");
     // Free-tier rate limits: back off once, then give up (caller falls back).
     if ((res.status === 429 || res.status >= 500) && attempt === 0) {
-      await new Promise((r) => setTimeout(r, 2500));
+      await new Promise((r) => setTimeout(r, 1500));
       continue;
     }
     throw new Error(`gemini ${res.status}: ${text.slice(0, 300)}`);
@@ -42,17 +42,31 @@ function parseJson<T>(raw: string): T {
   }
 }
 
-export async function chatJSON<T>(system: string, user: string, usage: Usage, maxTokens = 900): Promise<T> {
+// Thinking is switched off for these short JSON tasks (faster, cheaper, and thinking
+// tokens can't eat the output budget). Models that reject the setting are retried without it.
+let thinkingSupported = true;
+
+export async function chatJSON<T>(system: string, user: string, usage: Usage, maxTokens = 900, timeoutMs = 20_000): Promise<T> {
   usage.calls++;
-  const data = await gemini(
-    `models/${env.geminiModel}:generateContent`,
-    {
-      systemInstruction: { parts: [{ text: system }] },
-      contents: [{ role: "user", parts: [{ text: user }] }],
-      generationConfig: { temperature: 0.2, responseMimeType: "application/json", maxOutputTokens: maxTokens },
+  const body = (withThinkingOff: boolean) => ({
+    systemInstruction: { parts: [{ text: system }] },
+    contents: [{ role: "user", parts: [{ text: user }] }],
+    generationConfig: {
+      temperature: 0.2,
+      responseMimeType: "application/json",
+      maxOutputTokens: maxTokens * 2,
+      ...(withThinkingOff ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
     },
-    30_000,
-  );
+  });
+  let data;
+  try {
+    data = await gemini(`models/${env.geminiModel}:generateContent`, body(thinkingSupported), timeoutMs);
+  } catch (e) {
+    if (!thinkingSupported || !/gemini 400/.test((e as Error).message)) throw e;
+    thinkingSupported = false;
+    usage.calls++;
+    data = await gemini(`models/${env.geminiModel}:generateContent`, body(false), timeoutMs);
+  }
   usage.tokens += data.usageMetadata?.totalTokenCount ?? 0;
   const text: string = (data.candidates?.[0]?.content?.parts ?? []).map((p: { text?: string }) => p.text ?? "").join("");
   return parseJson<T>(text || "{}");
@@ -74,7 +88,7 @@ export async function embedBatch(texts: string[], usage: Usage): Promise<number[
           outputDimensionality: EMBED_DIM,
         })),
       },
-      30_000,
+      20_000,
     );
     for (const e of data.embeddings ?? []) {
       const v = e.values as number[];
